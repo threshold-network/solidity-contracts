@@ -77,6 +77,7 @@ describe("SepoliaTokenStaking", () => {
       "setAuthorizedApplications",
       "addToSkipList",
       "cleanAuthorizedApplications",
+      "legacyRequestAuthorizationDecrease",
       "legacyApproveAuthorizationDecrease",
     ]) {
       expect(names).not.to.include(name)

@@ -20,6 +20,19 @@ them upgradeable with the current admin entry. To operate an earlier proxy,
 use its matching historical checkout and manifest, and verify its live
 implementation and admin before proceeding.
 
+== After the upgrade
+
+The recorded implementation is the `ExtendedTokenStaking` test fixture. Its
+test-only setters `setAuthorization`, `setAuthorizedApplications`,
+`addToSkipList`, `cleanAuthorizedApplications`, both
+`legacyRequestAuthorizationDecrease` variants and
+`legacyApproveAuthorizationDecrease` have no caller checks, so any account can
+change authorizations until the proxy runs `SepoliaTokenStaking`. After
+upgrading, confirm that the proxy's EIP-1967 implementation slot no longer
+holds `0x1c6C97C7996A9d4a34ecC1CC9163896666fD9ad2` and that a call to each of
+these setters from an arbitrary account reverts. Then commit the refreshed
+`deployments/sepolia/TokenStaking.json` and `.openzeppelin/unknown-11155111.json`.
+
 == Provenance
 
 Read-only Sepolia queries at block `11663843` established these records:
@@ -42,7 +55,8 @@ The offline regression snapshot is in
 `test/fixtures/recorded-sepolia-staking.json`. Tests restore its code and
 addresses on an in-process Hardhat network, populate local staking state, and
 exercise both upgrade entrypoints using a copy of the committed manifest.
-They also verify that an upgrade deleting `skipList` is rejected.
+They also verify that an upgrade deleting `skipList` is rejected, and that the
+upgraded proxy no longer dispatches any of the fixture's test-only setters.
 
 == External deployment consumers
 

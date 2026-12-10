@@ -121,6 +121,12 @@ async function main() {
   const skipSlot = utils.keccak256(utils.defaultAbiCoder.encode(["address", "uint256"], [application.address, 62]))
   const skipValue = await hre.ethers.provider.getStorageAt(recorded.proxy, skipSlot)
   assert.strictEqual(BigInt(skipValue), 1n)
+  // The fixture's test-only setters have no caller checks; the upgrade must remove them all.
+  const fixture = new utils.Interface(deployment.abi)
+  const fixtureSetters = ["setAuthorization", "setAuthorizedApplications", "addToSkipList", "cleanAuthorizedApplications", "legacyRequestAuthorizationDecrease(address)", "legacyRequestAuthorizationDecrease(address,address,uint96)", "legacyApproveAuthorizationDecrease"]
+  const callFixture = name => hre.network.provider.request({ method: "eth_call", params: [{ from: beneficiary.address, to: recorded.proxy, data: fixture.encodeFunctionData(name, fixture.getFunction(name).inputs.map(input => ({ address: provider.address, "address[]": [] })[input.type] ?? 1)) }] })
+  const notDispatched = /function selector was not recognized/
+  for (const name of fixtureSetters) await callFixture(name).catch(error => assert.doesNotMatch(error.message, notDispatched, name))
 
   await hre.deployments.save("T", { address: recorded.token, abi: (await hre.artifacts.readArtifact("T")).abi })
   await hre.deployments.save("TokenStaking", { ...deployment, linkedData: { retained: true } })
@@ -157,6 +163,7 @@ async function main() {
     assert.strictEqual((await safe.authorizedStake(provider.address, application.address)).toString(), "75")
     assert.strictEqual(await hre.ethers.provider.getStorageAt(recorded.proxy, skipSlot), skipValue)
     assert.strictEqual((await token.balanceOf(recorded.proxy)).toString(), "100")
+    for (const name of fixtureSetters) await assert.rejects(callFixture(name), notDispatched, name)
     const manifest = await (await Manifest.forNetwork(hre.network.provider)).read()
     assert(manifest.proxies.some(p => p.address === recorded.proxy && p.kind === "transparent"))
     assert.strictEqual(manifest.impls[recorded.implementationVersion].address, recorded.implementation)
