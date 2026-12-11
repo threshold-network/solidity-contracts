@@ -83,7 +83,7 @@ const recorded = require(path.join(root, "test/fixtures/recorded-sepolia-staking
 const deployment = require(path.join(root, "deployments/sepolia/TokenStaking.json"))
 const upgrade = require(path.join(root, "deploy/54_upgrade_token_staking_extended")).default
 const { stakingContractFactory } = require(path.join(root, "scripts/staking-artifacts"))
-const { Manifest } = require("@openzeppelin/upgrades-core")
+const { Manifest, getVersion } = require("@openzeppelin/upgrades-core")
 
 async function main() {
   const [owner, provider, beneficiary, authorizer, application] = await hre.ethers.getSigners()
@@ -109,7 +109,11 @@ async function main() {
   await hre.network.provider.send("hardhat_setStorageAt", [recorded.token, "0x0", word(owner.address)])
   const token = await hre.ethers.getContractAt("T", recorded.token)
   await token.mint(owner.address, 1000)
-  const staking = await hre.ethers.getContractAt(deployment.abi, recorded.proxy)
+  // After the live upgrade, the committed record holds SepoliaTokenStaking's ABI and implementation.
+  // The fixture artifact has the recorded implementation's signatures, so it drives the historical
+  // proxy and seeds the pre-upgrade record, whichever record is committed.
+  const fixtureAbi = (await hre.artifacts.readArtifact("ExtendedTokenStaking")).abi
+  const staking = await hre.ethers.getContractAt(fixtureAbi, recorded.proxy)
   await staking.initialize()
   await staking.setMinimumStakeAmount(42)
   await token.approve(recorded.proxy, 100)
@@ -122,14 +126,26 @@ async function main() {
   const skipValue = await hre.ethers.provider.getStorageAt(recorded.proxy, skipSlot)
   assert.strictEqual(BigInt(skipValue), 1n)
   // The fixture's test-only setters have no caller checks; the upgrade must remove them all.
-  const fixture = new utils.Interface(deployment.abi)
+  // docs/sepolia-staking-upgrades.adoc prescribes these probes for the live proxy.
+  const fixture = new utils.Interface(fixtureAbi)
   const fixtureSetters = ["setAuthorization", "setAuthorizedApplications", "addToSkipList", "cleanAuthorizedApplications", "legacyRequestAuthorizationDecrease(address)", "legacyRequestAuthorizationDecrease(address,address,uint96)", "legacyApproveAuthorizationDecrease"]
-  const callFixture = name => hre.network.provider.request({ method: "eth_call", params: [{ from: beneficiary.address, to: recorded.proxy, data: fixture.encodeFunctionData(name, fixture.getFunction(name).inputs.map(input => ({ address: provider.address, "address[]": [] })[input.type] ?? 1)) }] })
+  const callProxy = data => hre.network.provider.request({ method: "eth_call", params: [{ from: beneficiary.address, to: recorded.proxy, data }] })
+  const callFixture = name => callProxy(fixture.encodeFunctionData(name, fixture.getFunction(name).inputs.map(input => ({ address: beneficiary.address, "address[]": [] })[input.type] ?? 1)))
+  // Hardhat does not recognize the recorded fixture's bytecode, but the fixture has no fallback, so
+  // an unknown selector reverts without data. Called by and for an account without stake, each
+  // setter instead returns or reverts with data from its own body.
+  const dispatched = call => call.then(() => true, error => {
+    assert.match(error.data, /^0x[0-9a-f]*$/i, error.message)
+    return error.data !== "0x"
+  })
+  assert.strictEqual(await dispatched(callProxy("0xdeadbeef")), false, "unknown selector")
+  for (const name of fixtureSetters) assert(await dispatched(callFixture(name)), name)
   const notDispatched = /function selector was not recognized/
-  for (const name of fixtureSetters) await callFixture(name).catch(error => assert.doesNotMatch(error.message, notDispatched, name))
 
   await hre.deployments.save("T", { address: recorded.token, abi: (await hre.artifacts.readArtifact("T")).abi })
-  await hre.deployments.save("TokenStaking", { ...deployment, linkedData: { retained: true } })
+  // The record committed before the upgrade has only the proxy address and ABI, so the entrypoints
+  // must not rely on an implementation field. linkedData stands for fields the upgrade must keep.
+  await hre.deployments.save("TokenStaking", { address: recorded.proxy, abi: fixtureAbi, linkedData: { retained: true } })
   hre.getNamedAccounts = async () => ({ deployer: owner.address })
   hre.network.name = "sepolia"
   const nonce = await owner.getTransactionCount()
@@ -163,10 +179,22 @@ async function main() {
     assert.strictEqual((await safe.authorizedStake(provider.address, application.address)).toString(), "75")
     assert.strictEqual(await hre.ethers.provider.getStorageAt(recorded.proxy, skipSlot), skipValue)
     assert.strictEqual((await token.balanceOf(recorded.proxy)).toString(), "100")
-    for (const name of fixtureSetters) await assert.rejects(callFixture(name), notDispatched, name)
+    // Hardhat recognizes SepoliaTokenStaking and names each missing selector; on Sepolia, the same
+    // probes can only observe the empty revert.
+    assert.strictEqual(await dispatched(callProxy("0xdeadbeef")), false, "unknown selector")
+    for (const name of fixtureSetters) {
+      await assert.rejects(callFixture(name), notDispatched, name)
+      assert.strictEqual(await dispatched(callFixture(name)), false, name)
+    }
     const manifest = await (await Manifest.forNetwork(hre.network.provider)).read()
     assert(manifest.proxies.some(p => p.address === recorded.proxy && p.kind === "transparent"))
     assert.strictEqual(manifest.impls[recorded.implementationVersion].address, recorded.implementation)
+    // The slot must hold the implementation the manifest records for this SepoliaTokenStaking build.
+    const { bytecode } = await hre.artifacts.readArtifact("SepoliaTokenStaking")
+    const version = getVersion(bytecode, bytecode, utils.defaultAbiCoder.encode(["address"], [recorded.token]))
+    const implementation = await hre.upgrades.erc1967.getImplementationAddress(recorded.proxy)
+    assert.strictEqual(manifest.impls[version.linkedWithoutMetadata].address, implementation)
+    assert.strictEqual(updated.implementation, implementation)
   }
   console.log("Recorded Sepolia history checks passed")
 }
