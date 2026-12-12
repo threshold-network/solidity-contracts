@@ -20,6 +20,53 @@ them upgradeable with the current admin entry. To operate an earlier proxy,
 use its matching historical checkout and manifest, and verify its live
 implementation and admin before proceeding.
 
+== Before the upgrade
+
+The recorded implementation is the `ExtendedTokenStaking` test fixture. Its
+test-only setters have no caller checks, so any account can change
+authorizations until the proxy runs `SepoliaTokenStaking`. Confirm that the
+proxy's EIP-1967 implementation slot,
+`0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc`, holds
+the recorded implementation `0x1c6C97C7996A9d4a34ecC1CC9163896666fD9ad2`.
+Then take a baseline with read-only `eth_call` requests to the proxy, so that
+the same requests after the upgrade can show that the setters are gone. Encode
+one request for each setter from its fixture signature:
+
+* `setAuthorization(address,address,uint96)`
+* `setAuthorizedApplications(address,address[])`
+* `addToSkipList(address)`
+* `cleanAuthorizedApplications(address,uint256)`
+* `legacyRequestAuthorizationDecrease(address)`
+* `legacyRequestAuthorizationDecrease(address,address,uint96)`
+* `legacyApproveAuthorizationDecrease(address,address)`
+
+Generate a new address; it has no stake and is not an approved application.
+Send every request from it, pass it for every address argument, and pass `1`
+for every number and an empty array for `address[]`. Add a control request
+whose calldata is the unknown selector `0xdeadbeef`.
+
+Read the return data of each request that reverts from the `data` field of its
+JSON-RPC error. An error without that field establishes nothing, so use a
+provider that returns it. The control must revert with `data` equal to `0x`,
+as any call to a function the implementation lacks does. Each setter request
+must succeed or revert with non-empty `data`, a reason string or panic code
+from the setter's own code. A setter request that reverts with `0x` instead is
+inconclusive, because the same result after the upgrade could not show that
+the setter is gone.
+
+== After the upgrade
+
+Confirm that the proxy's EIP-1967 implementation slot holds the address of
+the `impls` entry that the upgrade added to
+`.openzeppelin/unknown-11155111.json` for the `SepoliaTokenStaking` build, and
+that the refreshed `deployments/sepolia/TokenStaking.json` records the same
+address as `implementation`. Then repeat the eight requests with the same
+calldata, since the refreshed record's ABI no longer lists these setters. Each
+setter request must now revert with `data` equal to `0x`, like the control; an
+error without a `data` field does not confirm that the setter is gone. Commit
+the refreshed `deployments/sepolia/TokenStaking.json` and
+`.openzeppelin/unknown-11155111.json`.
+
 == Provenance
 
 Read-only Sepolia queries at block `11663843` established these records:
@@ -42,7 +89,14 @@ The offline regression snapshot is in
 `test/fixtures/recorded-sepolia-staking.json`. Tests restore its code and
 addresses on an in-process Hardhat network, populate local staking state, and
 exercise both upgrade entrypoints using a copy of the committed manifest.
-They also verify that an upgrade deleting `skipList` is rejected.
+They drive the recorded proxy through the `ExtendedTokenStaking` artifact,
+whose signatures match the recorded implementation, rather than through the
+committed record, whose ABI the upgrade replaces. They also verify that an
+upgrade deleting `skipList` is rejected, that the upgraded proxy's
+implementation slot matches both the manifest entry for the
+`SepoliaTokenStaking` build and the record the upgrade saves, and that the
+probes above reach each test-only setter on the recorded proxy and none on the
+upgraded one.
 
 == External deployment consumers
 

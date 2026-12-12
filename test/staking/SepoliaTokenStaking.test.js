@@ -77,6 +77,7 @@ describe("SepoliaTokenStaking", () => {
       "setAuthorizedApplications",
       "addToSkipList",
       "cleanAuthorizedApplications",
+      "legacyRequestAuthorizationDecrease",
       "legacyApproveAuthorizationDecrease",
     ]) {
       expect(names).not.to.include(name)
@@ -98,6 +99,40 @@ describe("SepoliaTokenStaking", () => {
         .connect(authorizer)
         .increaseAuthorization(provider.address, app.address, 101)
     ).to.be.revertedWith("Not enough stake to authorize")
+  })
+
+  it("keeps application approval and authorization increases out of mainnet staking", async () => {
+    const functionNames = async (name) =>
+      (await artifacts.readArtifact(name)).abi
+        .filter((entry) => entry.type === "function")
+        .map((entry) => entry.name)
+    const retired = ["approveApplication", "increaseAuthorization"]
+    for (const name of [
+      "TokenStaking",
+      "contracts/staking/IStaking.sol:IStaking",
+    ]) {
+      const names = await functionNames(name)
+      for (const entry of retired) {
+        expect(names, `${name} must not expose ${entry}`).not.to.include(entry)
+      }
+    }
+    expect(await functionNames("SepoliaTokenStaking")).to.include.members(
+      retired
+    )
+
+    // Governance could approve here if the base contract still dispatched it.
+    const mainnet = await upgrades.deployProxy(
+      await ethers.getContractFactory("TokenStaking"),
+      [],
+      {
+        constructorArgs: [token.address],
+        kind: "transparent",
+      }
+    )
+    expect(await mainnet.governance()).to.equal(owner.address)
+    await expect(
+      factory.attach(mainnet.address).approveApplication(other.address)
+    ).to.be.reverted
   })
 
   it("keeps both applications backed through independent decreases and withdrawals", async () => {
