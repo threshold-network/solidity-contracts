@@ -343,9 +343,12 @@ contract TokenStaking is Initializable, IStaking, Checkpoints {
     /// @notice Pauses the given application’s eligibility to slash stakes.
     ///         Besides that stakers can't change authorization to the application.
     ///         Can be called only by the Panic Button of the particular
-    ///         application. The paused application can not slash stakes until
-    ///         it is approved again by the Governance using `approveApplication`
-    ///         function. Should be used only in case of an emergency.
+    ///         application. On mainnet the pause can't be lifted: the
+    ///         Governance can only disable the application with
+    ///         `disableApplication`, after which `forceDecreaseAuthorization`
+    ///         releases its authorizations. On Sepolia the Governance can
+    ///         approve it again with `SepoliaTokenStaking.approveApplication`.
+    ///         Should be used only in case of an emergency.
     function pauseApplication(address application)
         external
         override
