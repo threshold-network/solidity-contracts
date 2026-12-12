@@ -102,6 +102,16 @@ async function main() {
   await hre.network.provider.send("hardhat_setStorageAt", [recorded.admin, "0x0", word(owner.address)])
   assert.strictEqual(utils.keccak256(recorded.implementationCode), recorded.runtimeHash)
   assert.strictEqual(deployment.address, recorded.proxy)
+  // When deploy/07_deploy_token_staking.ts reuses the proxy, it reads governance through the
+  // record's ABI, so that ABI must have the exact function signatures of the implementation the
+  // record stands for: the fixture without an implementation field, SepoliaTokenStaking with one.
+  const functionSignatures = abi => new utils.Interface(abi).fragments.filter(({ type }) => type === "function").map(fragment => fragment.format(utils.FormatTypes.sighash)).sort()
+  const assertRecordedAbi = async record => {
+    const implementation = record.implementation === undefined ? "ExtendedTokenStaking" : "SepoliaTokenStaking"
+    const { abi } = await hre.artifacts.readArtifact(implementation)
+    assert.deepStrictEqual(functionSignatures(record.abi), functionSignatures(abi))
+  }
+  await assertRecordedAbi(deployment)
 
   const deployedToken = await (await hre.ethers.getContractFactory("T")).deploy()
   await deployedToken.deployed()
@@ -169,6 +179,7 @@ async function main() {
     const updated = await hre.deployments.get("TokenStaking")
     const safe = await hre.ethers.getContractAt(updated.abi, recorded.proxy)
     assert.strictEqual(updated.address, recorded.proxy)
+    await assertRecordedAbi(updated)
     assert.deepStrictEqual(updated.linkedData, { retained: true })
     assert.notStrictEqual(updated.implementation, recorded.implementation)
     assert.strictEqual(await safe.governance(), owner.address)
