@@ -63,7 +63,7 @@ async function cmdImport(pwdFile, ksOut) {
     delete obj.Crypto
   }
   fs.mkdirSync(path.dirname(ksOut), { recursive: true })
-  fs.writeFileSync(ksOut, JSON.stringify(obj), { mode: 0o600 })
+  fs.writeFileSync(ksOut, JSON.stringify(obj), { flag: "wx", mode: 0o600 })
   console.log(wallet.address)
 }
 
@@ -79,7 +79,8 @@ async function main() {
   }
 }
 
-main().catch((e) => {
-  console.error(`wallet.js: ${e && e.message ? e.message : e}`)
+main().catch(() => {
+  // Wallet library exceptions may include the input key.
+  console.error("wallet.js: could not load the wallet or save its keystore")
   process.exit(1)
 })

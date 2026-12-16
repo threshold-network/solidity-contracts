@@ -1,50 +1,54 @@
 #!/usr/bin/env node
-const fs = require("fs");
-const path = require("path");
-const { ethers } = require("ethers");
+const fs = require("fs")
+const path = require("path")
+const { ethers } = require("ethers")
 
-if (!process.argv[2]) {
-  console.error("Usage: node get-operator-key.js <keystore-path> [password]");
-  console.error("       node get-operator-key.js --list");
-  process.exit(1);
+const { readPassword } = require("./lib/keystore")
+
+if (process.argv.length !== 3) {
+  console.error(
+    "Usage: KEYSTORE_PASSWORD_FILE=/path/to/file node scripts/get-operator-key.js <keystore-path>"
+  )
+  console.error("       node scripts/get-operator-key.js --list")
+  process.exit(1)
 }
 
-const keystorePath = process.argv[2];
-const password = process.argv[3] || "";
+const keystorePath = process.argv[2]
 
 async function main() {
   try {
     if (keystorePath === "--list") {
-      const dir = path.join(__dirname, "../operator-1-keystore");
+      const dir = path.join(__dirname, "../operator-1-keystore")
       const files = (await fs.promises.readdir(dir)).filter(
         (f) => !f.startsWith(".") && f.length > 10
-      );
+      )
       for (const file of files) {
         try {
           const content = await fs.promises.readFile(
             path.join(dir, file),
             "utf8"
-          );
+          )
           // Keystore JSON has an unencrypted "address" field -- no decryption needed.
-          const parsed = JSON.parse(content);
+          const parsed = JSON.parse(content)
           const addr = parsed.address
             ? `0x${parsed.address.replace(/^0x/, "")}`
-            : "(no address field)";
-          console.log(file, "->", addr);
+            : "(no address field)"
+          console.log(file, "->", addr)
         } catch (e) {
-          console.log(file, "-> error:", e.message);
+          console.log(file, "-> unreadable keystore")
         }
       }
-      return;
+      return
     }
 
-    const json = await fs.promises.readFile(keystorePath, "utf8");
-    const wallet = await ethers.Wallet.fromEncryptedJson(json, password);
-    console.log("Address:", wallet.address);
+    const password = readPassword()
+    const json = await fs.promises.readFile(keystorePath, "utf8")
+    const wallet = await ethers.Wallet.fromEncryptedJson(json, password)
+    console.log("Address:", wallet.address)
   } catch (e) {
-    console.error(e);
-    process.exit(1);
+    console.error(e.message)
+    process.exit(1)
   }
 }
 
-main();
+main()

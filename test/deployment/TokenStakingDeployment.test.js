@@ -58,11 +58,19 @@ describe("TokenStaking deployment entrypoints", () => {
     ).to.equal(false)
     const nonce = await owner.getTransactionCount()
     await deploy(localSepolia)
+    await upgrade(localSepolia)
     expect(await owner.getTransactionCount()).to.equal(nonce)
     expect(await base.governance()).to.equal(owner.address)
     expect(await base.minTStakeAmount()).to.equal(42)
     expect((await hre.deployments.get("TokenStaking")).abi).to.deep.equal(
       updated.abi
+    )
+    // Recover a stale registry after a transaction succeeded but saving failed.
+    await hre.deployments.save("TokenStaking", original)
+    await upgrade(localSepolia)
+    expect(await owner.getTransactionCount()).to.equal(nonce)
+    expect((await hre.deployments.get("TokenStaking")).implementation).to.equal(
+      updated.implementation
     )
     const exportedPath = path.join(dir, "export.json")
     await hre.run("export", { export: exportedPath })
@@ -73,6 +81,41 @@ describe("TokenStaking deployment entrypoints", () => {
         (entry) => entry.name === "stake"
       )
     ).to.equal(true)
+  })
+
+  it("rejects a different T before upgrading either staking implementation", async () => {
+    await deploy(localSepolia)
+    const original = await hre.deployments.get("T")
+    const other = await (await hre.ethers.getContractFactory("T")).deploy()
+    await other.mint(owner.address, 1000)
+
+    const check = async () => {
+      const record = await hre.deployments.get("TokenStaking")
+      await hre.deployments.save(
+        "T",
+        Object.assign({}, original, { address: other.address })
+      )
+      const nonce = await owner.getTransactionCount()
+      await rejects(upgrade(localSepolia), /Cannot verify recorded T/)
+      expect(await owner.getTransactionCount()).to.equal(nonce)
+      expect(await hre.deployments.get("TokenStaking")).to.deep.equal(record)
+      expect(
+        await hre.upgrades.erc1967.getImplementationAddress(record.address)
+      ).to.equal(record.implementation)
+      await hre.deployments.save("T", original)
+    }
+    await check()
+    await upgrade(localSepolia)
+    await check()
+  })
+
+  it("requires an existing T record without scheduling a token deployment", async () => {
+    await deploy(localSepolia)
+    await hre.deployments.delete("T")
+    const nonce = await owner.getTransactionCount()
+    expect(upgrade.dependencies || []).not.to.include("T")
+    await rejects(upgrade(localSepolia), /No deployment found for: T/)
+    expect(await owner.getTransactionCount()).to.equal(nonce)
   })
 
   it("refuses to replace a recorded deployment whose code is missing", async () => {

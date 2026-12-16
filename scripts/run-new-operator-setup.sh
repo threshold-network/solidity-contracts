@@ -5,20 +5,13 @@
 # Prerequisites:
 #   0. TokenStaking must be upgraded to SepoliaTokenStaking (adds stake()):
 #      yarn deploy --network sepolia --tags TokenStakingUpgrade
-#   1. Run: node scripts/setup-new-staking-provider.js "your-password"
+#   1. Run: KEYSTORE_PASSWORD_FILE=/path/to/file node scripts/setup-new-staking-provider.js
 #   2. Fund: bash scripts/fund-new-operator.sh
 #      - Transfers 80,000 T from deployer to staking provider
 #      - Use faucets for Sepolia ETH: sepoliafaucet.com, alchemy.com/faucets/ethereum-sepolia
-#   4. If sortition pools are in chaosnet mode, deactivate first:
-#      cast send $BEACON_SORTITION_POOL "deactivateChaosnet()" ...
-#      cast send $ECDSA_SORTITION_POOL "deactivateChaosnet()" ...
-#   5. Source .env and .env.new-operator, or export the variables below
+#   3. Confirm both sortition pools accept these operators with the pool administrators.
 #
-# Usage:
-#   source ./.env
-#   source ./.env.new-operator          # provides addresses + OPERATOR_KEYSTORE_PATH
-#   export NEW_STAKING_PROVIDER_KEY=0x...  # key shown once by setup-new-staking-provider.js
-#   export NEW_OPERATOR_KEY=0x...          # or use OPERATOR_KEYSTORE_PATH + password instead
+# Usage from the directory with .env and the generated .env.new-operator:
 #   bash scripts/run-new-operator-setup.sh
 #
 set -e
@@ -45,9 +38,9 @@ if [ -f .env.new-operator ]; then source ./.env.new-operator; fi
 
 : "${CHAIN_API_URL:?Set CHAIN_API_URL}"
 : "${NEW_STAKING_PROVIDER_ADDRESS:?Run setup-new-staking-provider.js first}"
-: "${NEW_STAKING_PROVIDER_KEY:?Export NEW_STAKING_PROVIDER_KEY (shown once by setup-new-staking-provider.js)}"
+: "${NEW_STAKING_PROVIDER_KEY:?Set NEW_STAKING_PROVIDER_KEY or restore .env.new-operator}"
 : "${NEW_OPERATOR_ADDRESS:?Run setup-new-staking-provider.js first}"
-: "${NEW_OPERATOR_KEY:?Export NEW_OPERATOR_KEY (shown once by setup-new-staking-provider.js)}"
+: "${NEW_OPERATOR_KEY:?Set NEW_OPERATOR_KEY or restore .env.new-operator}"
 
 SP="$NEW_STAKING_PROVIDER_ADDRESS"
 SP_KEY="$NEW_STAKING_PROVIDER_KEY"
