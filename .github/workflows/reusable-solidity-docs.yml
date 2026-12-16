@@ -4,7 +4,7 @@ name: Generate and push Solidity API documentation
 # so Yarn 4 from package.json "packageManager" works on GitHub Actions.
 # Upstream: https://github.com/keep-network/ci/blob/main/.github/workflows/reusable-solidity-docs.yml
 
-# To use this workflow, make sure `solidity-docgen` package is added to the 
+# To use this workflow, make sure `solidity-docgen` package is added to the
 # projects's dev dependencies and is configured in Hardhat config (see
 # https://github.com/OpenZeppelin/solidity-docgen#usage).
 # The workflow expects `outputDir` to be set to `generated-docs`. You may

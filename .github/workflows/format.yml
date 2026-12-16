@@ -28,3 +28,5 @@ jobs:
       - name: Install dependencies
         run: yarn install
 
+      - name: Check lint and formatting
+        run: yarn format
