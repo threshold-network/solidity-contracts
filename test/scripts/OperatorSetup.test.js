@@ -18,6 +18,17 @@ describe("Operator setup tools", function () {
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "operator-setup-"))
     fs.mkdirSync(path.join(dir, "scripts/lib"), { recursive: true })
+    fs.copyFileSync(
+      path.join(root, "scripts/lib/keystore.js"),
+      path.join(dir, "scripts/lib/keystore.js")
+    )
+    fs.writeFileSync(
+      path.join(dir, "password file"),
+      "local-test-password\r\n",
+      {
+        mode: 0o600,
+      }
+    )
   })
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
 
@@ -26,10 +37,85 @@ describe("Operator setup tools", function () {
       {
         PATH: process.env.PATH,
         NODE_PATH: path.join(root, "node_modules"),
+        KEYSTORE_PASSWORD_FILE: path.join(dir, "password file"),
         CHAIN_API_URL: "http://127.0.0.1:1",
       },
       extra
     )
+  }
+
+  function runKeystore(script, args = [], extra = {}) {
+    const entrypoint = path.join(dir, "scripts", script)
+    fs.copyFileSync(path.join(root, "scripts", script), entrypoint)
+    return spawnSync(process.execPath, [entrypoint, ...args], {
+      env: env(extra),
+      encoding: "utf8",
+    })
+  }
+
+  for (const [script, subdir] of [
+    ["create-operator-keystore.js", "operator-1-keystore"],
+    ["create-spv-maintainer-keystore.js", "spv-maintainer-keystore"],
+  ]) {
+    it(`creates a private keystore with ${script} and accepts the password file for inspection`, () => {
+      const result = runKeystore(script)
+      expect(result.status, result.stderr).to.equal(0)
+      const directory = path.join(dir, subdir)
+      expect(fs.statSync(directory).mode & 0o777).to.equal(0o700)
+      const [name] = fs.readdirSync(directory)
+      const file = fs.realpathSync(path.join(directory, name))
+      expect(fs.statSync(file).mode & 0o777).to.equal(0o600)
+      const inspected = runKeystore("get-operator-key.js", [file])
+      expect(inspected.status, inspected.stderr).to.equal(0)
+      const address = inspected.stdout.trim().split(" ")[1]
+      expect(address).to.match(/^0x[0-9a-f]{40}$/i)
+      expect(result.stdout).to.include(address)
+      expect(result.stdout).to.include(file)
+      if (subdir === "spv-maintainer-keystore") {
+        expect(result.stdout).to.equal(`${file}|${address}\n`)
+      } else {
+        const listed = runKeystore("get-operator-key.js", ["--list"], {
+          KEYSTORE_PASSWORD_FILE: "",
+        })
+        expect(listed.status, listed.stderr).to.equal(0)
+        expect(listed.stdout).to.include(address.toLowerCase())
+      }
+    })
+  }
+
+  it("refuses to replace a file at the generated keystore path", () => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        "-e",
+        `
+const assert = require("assert")
+const fs = require("fs")
+const { prepareKeystore } = require("./scripts/lib/keystore")
+prepareKeystore().then(async ({ filepath, save }) => {
+  fs.writeFileSync(filepath, "preserve")
+  await assert.rejects(save(), { code: "EEXIST" })
+  assert.strictEqual(fs.readFileSync(filepath, "utf8"), "preserve")
+})
+`,
+      ],
+      { cwd: dir, env: env(), encoding: "utf8" }
+    )
+    expect(result.status, result.stderr).to.equal(0)
+  })
+
+  for (const [script, args] of [
+    ["create-operator-keystore.js", []],
+    ["create-spv-maintainer-keystore.js", []],
+    ["setup-new-staking-provider.js", []],
+    ["get-operator-key.js", ["wallet.json"]],
+  ]) {
+    it(`rejects positional passwords in ${script}`, () => {
+      const result = runKeystore(script, [...args, "legacy-password"])
+      expect(result.status).not.to.equal(0)
+      expect(result.stderr).to.include("KEYSTORE_PASSWORD_FILE")
+      expect(result.stdout + result.stderr).not.to.include("legacy-password")
+    })
   }
 
   for (const index of [undefined, "1"]) {
@@ -41,13 +127,15 @@ describe("Operator setup tools", function () {
         path.join(root, "scripts/setup-new-staking-provider.js"),
         script
       )
-      const args = [script, "local-test-password"]
-      if (index) args.push(index)
+      const args = [script]
+      if (index) args.push("--index", index)
       const first = spawnSync(process.execPath, args, {
         env: env(),
         encoding: "utf8",
       })
       expect(first.status, first.stderr).to.equal(0)
+      expect(first.stdout + first.stderr).not.to.match(/0x[0-9a-f]{64}/i)
+      expect(first.stdout + first.stderr).not.to.include("local-test-password")
       const file = path.join(
         dir,
         index ? ".env.operator-1" : ".env.new-operator"
@@ -81,11 +169,10 @@ describe("Operator setup tools", function () {
     const target = path.join(dir, "existing-wallet")
     fs.writeFileSync(target, "preserved test data")
     fs.symlinkSync(target, path.join(dir, ".env.operator-1"))
-    const result = spawnSync(
-      process.execPath,
-      [script, "local-test-password", "1"],
-      { env: env(), encoding: "utf8" }
-    )
+    const result = spawnSync(process.execPath, [script, "--index", "1"], {
+      env: env(),
+      encoding: "utf8",
+    })
     expect(result.status).not.to.equal(0)
     expect(fs.readFileSync(target, "utf8")).to.equal("preserved test data")
   })
@@ -98,7 +185,7 @@ describe("Operator setup tools", function () {
     )
     const keystoreDir = path.join(dir, "operator-1-keystore")
     fs.writeFileSync(keystoreDir, "temporary directory conflict")
-    const args = [script, "local-test-password", "1"]
+    const args = [script, "--index", "1"]
     const first = spawnSync(process.execPath, args, {
       env: env(),
       encoding: "utf8",
@@ -237,7 +324,6 @@ OP1_OPERATOR_KEY=local-test-key
       [
         path.join(dir, "scripts/setup-multiple-operators.sh"),
         "1",
-        "local-test-password",
         "--existing",
       ],
       {

@@ -46,6 +46,7 @@ describe("Operator configuration and funding", function () {
     for (const script of [
       "setup-multiple-operators.sh",
       "run-new-operator-setup.sh",
+      "lib/keystore.js",
     ]) {
       fs.copyFileSync(
         path.join(root, "scripts", script),
@@ -69,6 +70,13 @@ describe("Operator configuration and funding", function () {
       )
     }
     fs.writeFileSync(path.join(repo, "scripts/lib/cast-helpers.sh"), helpers)
+    fs.writeFileSync(
+      path.join(directory, "password file"),
+      "batch-password\n",
+      {
+        mode: 0o600,
+      }
+    )
     for (const name of ["calls", "shadows", "generated"]) {
       fs.writeFileSync(path.join(directory, name), "")
     }
@@ -96,6 +104,8 @@ describe("Operator configuration and funding", function () {
         env: Object.assign(
           {
             PATH: bin + path.delimiter + process.env.PATH,
+            NODE_PATH: path.join(root, "node_modules"),
+            KEYSTORE_PASSWORD_FILE: path.join(directory, "password file"),
             THRESHOLD_WORKSPACE_ROOT: directory,
             SOLIDITY_CONTRACTS_DIR: repo,
             FIXTURE_DIR: directory,
@@ -159,7 +169,7 @@ describe("Operator configuration and funding", function () {
         selection === "default" ? {} : { OPERATORS_CONFIG: configs[selection] }
       const { result, calls, shadows } = run(
         "setup-multiple-operators.sh",
-        ["1", "password", "--existing"],
+        ["1", "--existing"],
         extra
       )
       expect(result.status, result.stderr).to.equal(0)
@@ -175,8 +185,8 @@ describe("Operator configuration and funding", function () {
   it("retains automatic existing mode and an empty default selection", () => {
     const { result, calls, shadows, generated } = run(
       "setup-multiple-operators.sh",
-      ["3", "password"],
-      { OPERATORS_CONFIG: "" }
+      ["3"],
+      { OPERATORS_CONFIG: "", KEYSTORE_PASSWORD_FILE: "" }
     )
     expect(result.status, result.stderr).to.equal(0)
     expect(result.stdout).to.include("3 existing operators registered")
@@ -190,7 +200,6 @@ describe("Operator configuration and funding", function () {
     fs.unlinkSync(path.join(repo, ".env.operators-3"))
     const { result, calls } = run("setup-multiple-operators.sh", [
       "1",
-      "password",
       "--existing",
     ])
     expect(result.status).not.to.equal(0)
@@ -198,10 +207,40 @@ describe("Operator configuration and funding", function () {
     expect(calls).to.deep.equal([])
   })
 
+  for (const mode of [
+    "missing",
+    "blank",
+    "multiline",
+    "public",
+    "positional",
+  ]) {
+    it(`stops before generation or funding for a ${mode} password`, () => {
+      const file = path.join(directory, "password file")
+      if (mode === "blank") fs.writeFileSync(file, "  \n")
+      if (mode === "multiline") fs.writeFileSync(file, "first\nsecond\n")
+      if (mode === "public") fs.chmodSync(file, 0o644)
+      const args =
+        mode === "positional"
+          ? ["1", "legacy-password", "--new"]
+          : ["1", "--new"]
+      const { result, calls, generated } = run(
+        "setup-multiple-operators.sh",
+        args,
+        {
+          KEYSTORE_PASSWORD_FILE: mode === "missing" ? "" : file,
+        }
+      )
+      expect(result.status).not.to.equal(0)
+      expect(result.stderr).to.include("KEYSTORE_PASSWORD_FILE")
+      expect(result.stdout + result.stderr).not.to.include("legacy-password")
+      expect(calls).to.deep.equal([])
+      expect(generated).to.deep.equal([])
+    })
+  }
+
   it("loads local shared and generated configuration for new operators", () => {
     const { result, calls, shadows } = run("setup-multiple-operators.sh", [
       "1",
-      "password",
       "--new",
     ])
     expect(result.status, result.stderr).to.equal(0)
@@ -232,7 +271,7 @@ describe("Operator configuration and funding", function () {
       if (amount !== undefined) extra.ETH_PER_OPERATOR = amount
       const { result, calls, shadows, generated } = run(
         "setup-multiple-operators.sh",
-        [String(count), "password", "--new"],
+        [String(count), "--new"],
         extra
       )
       expect(result.status, result.stderr).to.equal(0)
@@ -263,7 +302,7 @@ describe("Operator configuration and funding", function () {
   it("stops before generating wallets or transferring T when ETH is one wei short", () => {
     const { result, calls, generated } = run(
       "setup-multiple-operators.sh",
-      ["2", "password", "--new"],
+      ["2", "--new"],
       { ETH_PER_OPERATOR: "1", ETH_BALANCE_WEI: "3999999999999999999" }
     )
     expect(result.status).not.to.equal(0)
@@ -275,7 +314,7 @@ describe("Operator configuration and funding", function () {
   it("rejects an invalid ETH amount before generation or transfers", () => {
     const { result, calls, generated } = run(
       "setup-multiple-operators.sh",
-      ["1", "password", "--new"],
+      ["1", "--new"],
       { ETH_PER_OPERATOR: "invalid" }
     )
     expect(result.status).not.to.equal(0)
@@ -286,7 +325,7 @@ describe("Operator configuration and funding", function () {
   it("does not load a PATH copy when the generated local credential file is missing", () => {
     const { result, calls, shadows } = run(
       "setup-multiple-operators.sh",
-      ["1", "password", "--new"],
+      ["1", "--new"],
       { OMIT_GENERATED_FILE: "1" }
     )
     expect(result.status).not.to.equal(0)
@@ -370,7 +409,11 @@ derive_address_safe() {
   esac
 }
 node() {
-  [ "$1" = scripts/setup-new-staking-provider.js ] || return 92
+  if [ "$1" = scripts/lib/keystore.js ]; then
+    command node "$@"
+    return
+  fi
+  [ "$1" = scripts/setup-new-staking-provider.js ] && [ "$2" = --index ] && [ "$#" = 3 ] || return 92
   echo "$3" >> "$GENERATION_LOG"
   if [ "\${OMIT_GENERATED_FILE:-0}" != "1" ]; then
     cp "$FIXTURE_DIR/generated-$3.env" "./.env.operator-$3"

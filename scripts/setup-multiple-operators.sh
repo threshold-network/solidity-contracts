@@ -15,8 +15,10 @@
 #   txs revert with empty data (~30k gas) and increaseAuthorization fails with "Not authorizer".
 #   One-time: cd solidity-contracts && yarn deploy --network sepolia --tags TokenStakingUpgrade
 #   Beacon + ECDSA sortition pools must not require chaosnet beta operators, or joinSortitionPool on
-#   WalletRegistry reverts: "Not beta operator for chaosnet". One-time from repo root:
-#   bash scripts/deactivate-chaosnet.sh
+#   WalletRegistry reverts: "Not beta operator for chaosnet". Confirm eligibility with the
+#   pool administrators before running setup.
+#   Set KEYSTORE_PASSWORD_FILE to a private file containing a single non-empty password line.
+#   See docs/sepolia-operator-credentials.adoc for the new password input format.
 # Prerequisites (--existing): .env.operators-3 with OPn_STAKING_PROVIDER_*, OPn_OPERATOR_*;
 #                            staking providers already staked with 80k T.
 #
@@ -30,12 +32,11 @@
 #
 # Usage:
 #   source ./.env
-#   bash scripts/setup-multiple-operators.sh [N] [password] [--new|--existing]
+#   bash scripts/setup-multiple-operators.sh [N] [--new|--existing]
 #
 # Examples:
-#   bash scripts/setup-multiple-operators.sh 3 mypassword --existing   # 3 existing operators
-#   bash scripts/setup-multiple-operators.sh 3 mypassword --new       # 3 new operators
-#   bash scripts/setup-multiple-operators.sh 100 mypassword           # 100 new operators
+#   bash scripts/setup-multiple-operators.sh 3 --existing
+#   KEYSTORE_PASSWORD_FILE=/path/to/file bash scripts/setup-multiple-operators.sh 3 --new
 #
 set -e
 
@@ -56,22 +57,26 @@ normalize_addr() {
   echo "$1" | tr '[:upper:]' '[:lower:]'
 }
 
-N="${1:-100}"
-PASSWORD="${2:-}"
+N=100
+if [[ "${1:-}" =~ ^[1-9][0-9]*$ ]]; then
+  N=$1
+  shift
+fi
 USE_EXISTING=false
 MODE_EXPLICIT=false
-for arg in "$@"; do
-  case "$arg" in
-    --existing)
-      USE_EXISTING=true
-      MODE_EXPLICIT=true
-      ;;
-    --new)
-      USE_EXISTING=false
-      MODE_EXPLICIT=true
-      ;;
-  esac
-done
+if [ "$#" -gt 0 ]; then
+  if [ "$#" -ne 1 ] || { [ "$1" != --new ] && [ "$1" != --existing ]; }; then
+    echo "Usage: setup-multiple-operators.sh [N] [--new|--existing]. Use KEYSTORE_PASSWORD_FILE for new operators." >&2
+    exit 1
+  fi
+  MODE_EXPLICIT=true
+  if [ "$1" = --existing ]; then USE_EXISTING=true; fi
+fi
+# Resolve a caller-supplied password path before changing directories.
+case "${KEYSTORE_PASSWORD_FILE:-}" in
+  "" | /*) ;;
+  *) KEYSTORE_PASSWORD_FILE="$PWD/$KEYSTORE_PASSWORD_FILE" ;;
+esac
 
 ETH_PER_OPERATOR="${ETH_PER_OPERATOR:-0.05ether}"
 
@@ -243,11 +248,13 @@ if [ "$USE_EXISTING" = true ]; then
   echo "=== Registering $N existing operators (authorize, register, join) ==="
 else
   : "${CONTRACT_OWNER_ACCOUNT_PRIVATE_KEY:?Set CONTRACT_OWNER_ACCOUNT_PRIVATE_KEY in .env}"
+  export KEYSTORE_PASSWORD_FILE
+  node scripts/lib/keystore.js
   echo "=== Registering $N new operators ==="
   echo "T required: $((N * 80000)) (80k per operator)"
   echo "ETH: deployer funds each new SP + operator with ETH_PER_OPERATOR=$ETH_PER_OPERATOR (override via env)"
   echo "TokenStaking: use SepoliaTokenStaking (yarn deploy --network sepolia --tags TokenStakingUpgrade)"
-  echo "Chaosnet: run bash scripts/deactivate-chaosnet.sh from repo root (uses pools linked on-chain)"
+  echo "Confirm both sortition pools accept these operators before registration."
 fi
 echo ""
 
@@ -328,7 +335,7 @@ for i in $(seq 1 "$N"); do
   echo "--- Operator $i/$N ---"
 
   # Generate new staking provider + operator (writes .env.operator-$i when index passed)
-  if ! node scripts/setup-new-staking-provider.js "${PASSWORD:-operator-$i}" "$i" > /dev/null; then
+  if ! node scripts/setup-new-staking-provider.js --index "$i" > /dev/null; then
     echo "ERROR: setup-new-staking-provider.js failed for operator index $i (see stderr above)." >&2
     exit 1
   fi
