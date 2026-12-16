@@ -158,7 +158,15 @@ async function main() {
   await hre.deployments.save("TokenStaking", { address: recorded.proxy, abi: fixtureAbi, linkedData: { retained: true } })
   hre.getNamedAccounts = async () => ({ deployer: owner.address })
   hre.network.name = "sepolia"
+  // A valid token with a nonzero supply still must not replace the fixture's T.
+  await deployedToken.mint(owner.address, 1000)
   const nonce = await owner.getTransactionCount()
+  const originalToken = await hre.deployments.get("T")
+  await hre.deployments.save("T", { ...originalToken, address: deployedToken.address })
+  await assert.rejects(upgrade(hre), /Recorded T does not match the Sepolia fixture token/)
+  assert.strictEqual(await owner.getTransactionCount(), nonce)
+  assert.strictEqual(await hre.upgrades.erc1967.getImplementationAddress(recorded.proxy), recorded.implementation)
+  await hre.deployments.save("T", originalToken)
   if (process.env.STAKING_ENTRYPOINT === "reject-base") {
     const { factory } = await stakingContractFactory(hre, "TokenStaking", owner.address)
     await assert.rejects(hre.upgrades.upgradeProxy(recorded.proxy, factory, { constructorArgs: [recorded.token], kind: "transparent" }), /Deleted.*skipList/s)

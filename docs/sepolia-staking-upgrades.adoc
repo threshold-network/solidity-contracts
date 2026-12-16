@@ -22,6 +22,19 @@ implementation and admin before proceeding.
 
 == Before the upgrade
 
+Both entrypoints require existing `T` and `TokenStaking` deployment records.
+The tagged upgrade never deploys a replacement token. It checks the runtime
+of the proxy's current implementation before submitting a transaction.
+For the historical fixture it checks the runtime hash and token listed below.
+For a fresh proxy it compares the full runtime with the compiled
+`TokenStaking` or `SepoliaTokenStaking` artifact after inserting the recorded
+T address at every immutable reference. A different build, even one with
+different metadata, requires reconciliation before continuing.
+
+If the proxy already runs this `SepoliaTokenStaking` build with the expected
+token, the command skips the transaction and refreshes the local ABI and
+implementation address only if necessary.
+
 The recorded implementation is the `ExtendedTokenStaking` test fixture. Its
 test-only setters have no caller checks, so any account can change
 authorizations until the proxy runs `SepoliaTokenStaking`. Confirm that the
