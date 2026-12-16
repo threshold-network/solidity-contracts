@@ -1,5 +1,6 @@
 import { HardhatRuntimeEnvironment } from "hardhat/types"
 import { DeployFunction } from "hardhat-deploy/types"
+import { reuseSepoliaDeployment } from "../scripts/sepolia-deployments"
 
 const func: DeployFunction = async function (hre: HardhatRuntimeEnvironment) {
   const { getNamedAccounts, deployments } = hre
@@ -11,6 +12,16 @@ const func: DeployFunction = async function (hre: HardhatRuntimeEnvironment) {
   const T = await deployments.get("T")
   const TokenStaking = await deployments.get("TokenStaking")
   const TokenholderTimelock = await deployments.get("TokenholderTimelock")
+
+  if (
+    await reuseSepoliaDeployment(hre, "TokenholderGovernor", {
+      token: T.address,
+      staking: TokenStaking.address,
+      timelock: TokenholderTimelock.address,
+    })
+  ) {
+    return
+  }
 
   const timelock = await deployments.deploy("TokenholderGovernor", {
     from: deployer,

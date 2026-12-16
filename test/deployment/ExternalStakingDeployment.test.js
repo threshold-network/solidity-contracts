@@ -3,8 +3,19 @@ const fs = require("fs")
 const os = require("os")
 const path = require("path")
 const { execFileSync } = require("child_process")
+const { config } = require("hardhat")
+const core = require("@openzeppelin/upgrades-core")
 
 const root = path.resolve(__dirname, "../..")
+
+function validations({ input, output, solcVersion }) {
+  return core.validate(
+    output,
+    core.solcInputOutputDecoder(input, output),
+    solcVersion,
+    input
+  )
+}
 
 describe("Packaged staking deployments", function () {
   // Compilation and packing exercise the actual consumer distribution.
@@ -37,6 +48,37 @@ describe("Packaged staking deployments", function () {
   })
 
   after(() => fs.rmSync(directory, { recursive: true, force: true }))
+
+  it("packs only staking dependencies and preserves their validations", () => {
+    const folder = "package/export/staking-build-info"
+    execFileSync("tar", ["-xzf", tarball, "-C", directory, folder])
+    const bundles = path.join(directory, folder)
+    for (const file of fs.readdirSync(bundles)) {
+      const bundle = JSON.parse(fs.readFileSync(path.join(bundles, file)))
+      const full = JSON.parse(
+        fs.readFileSync(path.join(config.paths.artifacts, "build-info", file))
+      )
+      const sources = new Set()
+      for (const name of ["TokenStaking", "SepoliaTokenStaking"]) {
+        const source = `contracts/staking/${name}.sol`
+        if (!bundle.output.contracts[source]) continue
+        const { metadata } = full.output.contracts[source][name]
+        for (const dependency of Object.keys(JSON.parse(metadata).sources)) {
+          sources.add(dependency)
+        }
+        const { evm } = bundle.output.contracts[source][name]
+        expect(evm.bytecode).not.to.have.property("opcodes")
+        expect(evm.deployedBytecode).not.to.have.property("object")
+      }
+      expect(Object.keys(bundle.input.sources)).to.have.members([...sources])
+      expect(Object.keys(bundle.output.sources)).to.have.members([...sources])
+
+      const original = validations(full)
+      for (const [name, validation] of Object.entries(validations(bundle))) {
+        expect(validation, name).to.deep.equal(original[name])
+      }
+    }
+  })
 
   for (const scenario of [
     "deploy",
