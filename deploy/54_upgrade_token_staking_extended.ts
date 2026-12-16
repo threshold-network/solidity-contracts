@@ -1,7 +1,10 @@
 import { HardhatRuntimeEnvironment } from "hardhat/types"
 import { DeployFunction } from "hardhat-deploy/types"
 import { isDeepStrictEqual } from "util"
-import { stakingContractFactory } from "../scripts/staking-artifacts"
+import {
+  stakingBuildInfo,
+  stakingContractFactory,
+} from "../scripts/staking-artifacts"
 
 // The historical fixture has no token getter. Its entire runtime, including
 // all immutable token references, was reproduced in the recorded snapshot.
@@ -28,10 +31,12 @@ async function checkStakingToken(
   // deployed runtime from the compiler's offsets, never from the proxy ABI.
   const word = utils.zeroPad(utils.arrayify(utils.getAddress(token)), 32)
   for (const name of ["TokenStaking", "SepoliaTokenStaking"]) {
-    const artifact = await hre.deployments.getExtendedArtifact(name)
-    const refs = Object.values<{ start: number; length: number }[]>(
-      artifact.evm?.deployedBytecode?.immutableReferences ?? {}
-    )
+    // Older hardhat-deploy versions only resolve external artifacts reliably
+    // through getArtifact. Read offsets from the same build used for validation.
+    const artifact = await hre.deployments.getArtifact(name)
+    const { output } = await stakingBuildInfo(hre, artifact)
+    const { deployedBytecode } = output.contracts[artifact.sourceName][name].evm
+    const refs = Object.values(deployedBytecode.immutableReferences ?? {})
     if (!artifact.deployedBytecode || refs.length !== 1) continue
     const [locations] = refs
     if (!locations.length || locations.some(({ length }) => length !== 32)) {

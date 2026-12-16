@@ -13,7 +13,10 @@ import type {
 // Common fields of a full local build and the package's staking-only subset.
 interface ValidationContract {
   abi: Artifact["abi"]
-  evm: { bytecode: Pick<CompilerOutputBytecode, "object" | "linkReferences"> }
+  evm: {
+    bytecode: Pick<CompilerOutputBytecode, "object" | "linkReferences">
+    deployedBytecode: Pick<CompilerOutputBytecode, "immutableReferences">
+  }
 }
 
 interface ValidationBuild {
@@ -40,7 +43,7 @@ function matchesArtifact(
   )
 }
 
-async function stakingBuildInfo(
+export async function stakingBuildInfo(
   hre: HardhatRuntimeEnvironment,
   artifact: Artifact
 ): Promise<ValidationBuild> {

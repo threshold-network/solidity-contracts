@@ -205,6 +205,8 @@ async function main() {
     assert(!updated.abi.some(entry => entry.name === "setAuthorization"))
     assert.strictEqual((await staking.minTStakeAmount()).toString(), "42")
     const nonce = await owner.getTransactionCount()
+    // Direct use outside the deploy task also has to resolve package artifacts.
+    await upgrade(hre)
     await hre.run("deploy", { tags: "TokenStaking", write: false })
     assert.strictEqual(await owner.getTransactionCount(), nonce)
     await hre.run("export", { export: "export.json" })
