@@ -23,10 +23,14 @@ describe("Sepolia deployment reruns", () => {
   // Only the scripts see Sepolia, so they cannot load or overwrite live files.
   beforeEach(async () => {
     await deployments.run(["MintT", "NuCypherToken"])
+    // Sepolia uses signer 0, also the owner of the shared local ProxyAdmin.
+    // Hardhat's token fixtures mint to the local named deployer (signer 1).
+    const [owner] = await ethers.getSigners()
+    deployer = owner.address
     sepolia = Object.assign({}, hre, {
       network: Object.assign({}, hre.network, { name: "sepolia", tags: {} }),
+      getNamedAccounts: async () => ({ deployer }),
     })
-    deployer = (await hre.getNamedAccounts()).deployer
     await deployMachine(sepolia)
     vending = await deployments.get(machine)
   })
@@ -41,11 +45,21 @@ describe("Sepolia deployment reruns", () => {
   }
 
   it("reuses every record after wrapping, including a legacy vending record", async () => {
+    const from = (await hre.getNamedAccounts()).deployer
+    const allocation = ethers.utils.parseEther("4500000000")
+    const amount = ethers.utils.parseEther("2")
+    await deployments.execute("T", { from }, "transfer", deployer, allocation)
+    await deployments.execute(
+      "NuCypherToken",
+      { from },
+      "transfer",
+      deployer,
+      amount
+    )
     await runAll()
     expect(await deployments.read("T", "balanceOf", vending.address)).to.equal(
-      ethers.utils.parseEther("4500000000")
+      allocation
     )
-    const amount = ethers.utils.parseEther("2")
     await deployments.execute(
       "NuCypherToken",
       { from: deployer },
