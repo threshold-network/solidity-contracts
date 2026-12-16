@@ -1,4 +1,5 @@
-import { HardhatUserConfig } from "hardhat/config"
+import { HardhatUserConfig, subtask } from "hardhat/config"
+import { TASK_COMPILE_SOLIDITY_COMPILE_JOBS } from "hardhat/builtin-tasks/task-names"
 
 import "@keep-network/hardhat-helpers"
 import "@nomiclabs/hardhat-waffle"
@@ -9,6 +10,12 @@ import "hardhat-contract-sizer"
 import "hardhat-deploy"
 import "hardhat-gas-reporter"
 import "solidity-docgen"
+
+// Upgrades 1.14 reads and rewrites the same validations.json for each job.
+// Serialize jobs for every compile entrypoint, including test and deploy.
+subtask(TASK_COMPILE_SOLIDITY_COMPILE_JOBS).setAction((args, _hre, runSuper) =>
+  runSuper({ ...args, concurrency: 1 })
+)
 
 const config: HardhatUserConfig = {
   solidity: {
