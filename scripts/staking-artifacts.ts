@@ -20,7 +20,7 @@ function matchesArtifact(buildInfo: BuildInfo, artifact: Artifact): boolean {
   )
 }
 
-async function stakingBuildInfo(
+export async function stakingBuildInfo(
   hre: HardhatRuntimeEnvironment,
   artifact: Artifact
 ): Promise<BuildInfo> {
