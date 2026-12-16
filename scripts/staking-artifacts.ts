@@ -4,11 +4,31 @@ import * as path from "path"
 import { isDeepStrictEqual } from "util"
 import type {
   Artifact,
-  BuildInfo,
+  CompilerInput,
+  CompilerOutput,
+  CompilerOutputBytecode,
   HardhatRuntimeEnvironment,
 } from "hardhat/types"
 
-function matchesArtifact(buildInfo: BuildInfo, artifact: Artifact): boolean {
+// Common fields of a full local build and the package's staking-only subset.
+interface ValidationContract {
+  abi: Artifact["abi"]
+  evm: { bytecode: Pick<CompilerOutputBytecode, "object" | "linkReferences"> }
+}
+
+interface ValidationBuild {
+  solcVersion: string
+  input: Pick<CompilerInput, "sources">
+  output: {
+    sources: CompilerOutput["sources"]
+    contracts: Record<string, Record<string, ValidationContract>>
+  }
+}
+
+function matchesArtifact(
+  buildInfo: ValidationBuild,
+  artifact: Artifact
+): boolean {
   const compiled =
     buildInfo.output.contracts[artifact.sourceName]?.[artifact.contractName]
   const normalize = (bytecode: string) =>
@@ -23,7 +43,7 @@ function matchesArtifact(buildInfo: BuildInfo, artifact: Artifact): boolean {
 async function stakingBuildInfo(
   hre: HardhatRuntimeEnvironment,
   artifact: Artifact
-): Promise<BuildInfo> {
+): Promise<ValidationBuild> {
   const name = `${artifact.sourceName}:${artifact.contractName}`
   const local = await hre.artifacts.getBuildInfo(name)
   if (local && matchesArtifact(local, artifact)) return local
@@ -41,7 +61,7 @@ async function stakingBuildInfo(
       throw error
     }
     for (const filename of filenames.filter((file) => file.endsWith(".json"))) {
-      const buildInfo: BuildInfo = JSON.parse(
+      const buildInfo: ValidationBuild = JSON.parse(
         await fs.readFile(path.join(directory, filename), "utf8")
       )
       if (matchesArtifact(buildInfo, artifact)) return buildInfo
