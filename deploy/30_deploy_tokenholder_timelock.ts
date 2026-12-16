@@ -1,5 +1,6 @@
 import { HardhatRuntimeEnvironment } from "hardhat/types"
 import { DeployFunction } from "hardhat-deploy/types"
+import { reuseSepoliaDeployment } from "../scripts/sepolia-deployments"
 
 // FIXME: As a workaround for a bug in hardhat-gas-reporter #86 we import
 // ethers here instead of using the one defined in `hre`.
@@ -7,6 +8,7 @@ import { DeployFunction } from "hardhat-deploy/types"
 import { ethers } from "ethers"
 
 const func: DeployFunction = async function (hre: HardhatRuntimeEnvironment) {
+  if (await reuseSepoliaDeployment(hre, "TokenholderTimelock")) return
   const { getNamedAccounts, deployments } = hre
   const { deployer } = await getNamedAccounts()
 

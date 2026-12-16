@@ -1,0 +1,25 @@
+= Repeating a Sepolia deployment
+
+`yarn deploy --network sepolia` runs the full deployment, including staking
+and governance. For a staking upgrade alone, follow the
+link:sepolia-staking-upgrades.adoc[staking upgrade procedure].
+
+Keep the deployment records from the last run. The deploy scripts reuse the
+recorded contracts and stop on missing code or mismatched vending machine
+and governor dependencies. Check the deployment addresses and receipts before
+correcting a stale record. A missing record can cause a fresh deployment.
+
+The NU vending machine receives its initial 4.5 billion T allocation once.
+Wrapping exchanges T for NU, so the script counts both T and the T equivalent
+of NU held by the machine. Only a fresh, empty machine marked for initial
+funding may receive an automatic transfer. The script clears that marker
+before submitting the transfer. If funding is interrupted or a historical
+record has an incomplete allocation, reconcile the T transfer receipts and
+pending transactions before manually completing any outstanding allocation.
+Do not reset the marker to retry.
+
+The timelock setup checks the governor's proposer role and the deployer's
+admin role. If setup stopped after granting the proposer role, a rerun can
+finish renouncing admin. If the governor lacks the proposer role and the
+deployer has already renounced admin, check the governor and timelock
+addresses and resolve the role assignment through the current administrator.

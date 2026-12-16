@@ -3,6 +3,7 @@ import type {
   HardhatNetworkConfig,
 } from "hardhat/types"
 import type { DeployFunction } from "hardhat-deploy/types"
+import { reuseSepoliaDeployment } from "../scripts/sepolia-deployments"
 
 const func: DeployFunction = async function (hre: HardhatRuntimeEnvironment) {
   const { getNamedAccounts, deployments, helpers } = hre
@@ -11,6 +12,7 @@ const func: DeployFunction = async function (hre: HardhatRuntimeEnvironment) {
   const { execute, read } = deployments
   const { to1e18, from1e18 } = helpers.number
 
+  if (await reuseSepoliaDeployment(hre, "NuCypherToken")) return
   const NuCypherToken = await deployments.getOrNull("NuCypherToken")
 
   if (NuCypherToken && helpers.address.isValid(NuCypherToken.address)) {
