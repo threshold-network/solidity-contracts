@@ -67,6 +67,25 @@ async function main() {
     sameAddress(standalone.address, staking)
     assert(Array.isArray(standalone.abi))
   }
+  // Normal usage drains the vending machine; a replay must not refill it.
+  const wrapped = "1000000000000000000000"
+  await deployments.execute(
+    "NuCypherToken",
+    { from: deployer },
+    "approve",
+    machine,
+    wrapped
+  )
+  const wrap = await deployments.execute(
+    "VendingMachineNuCypher",
+    { from: deployer },
+    "wrap",
+    wrapped
+  )
+  const drained = BigInt(
+    (await read("T", "balanceOf", machine)).toString()
+  ).toString()
+  assert(BigInt(drained) < target, "wrapping did not drain the vending machine")
   const before = await nonces()
   const addressesBefore = Object.fromEntries(
     Object.entries(await deployments.all()).map(([name, deployment]) => [
@@ -74,41 +93,91 @@ async function main() {
       deployment.address,
     ])
   )
-  fs.rmSync(
-    path.join(hre.config.paths.deployments, network.name, ".migrations.json"),
-    { force: true }
-  )
-  await deployments.run(undefined, options)
-  assert.deepEqual(await nonces(), before, "replay sent transactions")
-  assert.deepEqual(
-    Object.fromEntries(
-      Object.entries(await deployments.all()).map(([name, deployment]) => [
-        name,
-        deployment.address,
-      ])
-    ),
-    addressesBefore
-  )
+  const saveDirectory = path.join(hre.config.paths.deployments, network.name)
+  const assertReplayIsNoop = async () => {
+    fs.rmSync(path.join(saveDirectory, ".migrations.json"), { force: true })
+    await deployments.run(undefined, options)
+    assert.deepEqual(await nonces(), before, "replay sent transactions")
+    assert.equal(
+      (await read("T", "balanceOf", machine)).toString(),
+      drained,
+      "replay replenished the vending machine"
+    )
+    assert.deepEqual(
+      Object.fromEntries(
+        Object.entries(await deployments.all()).map(([name, deployment]) => [
+          name,
+          deployment.address,
+        ])
+      ),
+      addressesBefore
+    )
+  }
+  await assertReplayIsNoop()
+
+  // Without a verified funding receipt the used machine is ambiguous: replay
+  // must succeed with a warning and no transfer. Cover an artifact with no
+  // record and one naming a transaction which did not send T to the machine.
+  const funded = await deployments.get("VendingMachineNuCypher")
+  assert(funded.linkedData?.tFunding, "funding record was not saved")
+  for (const tFunding of [
+    undefined,
+    { transactionHash: wrap.transactionHash },
+  ]) {
+    // Edit through the registry the deploy scripts read; resetting memory would
+    // drop the fixture's deployments and redeploy everything.
+    await deployments.save("VendingMachineNuCypher", {
+      ...funded,
+      linkedData: { ...funded.linkedData, tFunding },
+    })
+    const warnings = []
+    const { warn } = console
+    console.warn = (message) => warnings.push(String(message))
+    try {
+      await assertReplayIsNoop()
+    } finally {
+      console.warn = warn
+    }
+    assert(
+      warnings.some((message) =>
+        /no record of its initial funding/.test(message)
+      ),
+      "replay did not warn about the unverified funding"
+    )
+  }
+  await deployments.save("VendingMachineNuCypher", funded)
 
   // Check transfer shortfalls/overfunding at the exported script's I/O boundary.
   // Bigints ensure amounts stay exact even beyond JavaScript's safe integers.
   const transfer = script("05_transfer_t.js")
   let transferred = null
+  let saved = null
   const context = (balance, available) => ({
     ...hre,
     deployments: {
       ...deployments,
-      read: async (_name, _method, account) =>
-        (account === machine ? balance : available).toString(),
+      get: async (name) => ({
+        ...(await deployments.get(name)),
+        linkedData: undefined,
+      }),
+      save: async (_name, deployment) => {
+        saved = deployment.linkedData
+      },
+      read: async (name, _method, account) => {
+        if (name === "NuCypherToken") return "0"
+        return (account === machine ? balance : available).toString()
+      },
       execute: async (_name, _options, method, recipient, amount) => {
         assert.equal(method, "transfer")
         sameAddress(recipient, machine)
         transferred = amount.toString()
+        return { transactionHash: "0xfunding" }
       },
     },
   })
   await transfer(context(target - BigInt(17), BigInt(17)))
   assert.equal(transferred, "17")
+  assert.equal(saved.tFunding.transactionHash, "0xfunding")
   transferred = null
   await transfer(context(target + BigInt(1), BigInt(0)))
   assert.equal(transferred, null)
